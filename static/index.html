@@ -2,85 +2,163 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Job Queue Dashboard</title>
   <style>
-    body { font-family: sans-serif; margin: 16px; }
-    textarea { width: 400px; height: 100px; }
-    table { border-collapse: collapse; margin-top: 8px; }
-    th, td { border: 1px solid #ccc; padding: 4px 8px; }
-    .section { margin-bottom: 24px; }
-    #log { white-space: pre; background: #111; color: #0f0; padding: 8px; max-height: 200px; overflow-y: auto; font-size: 12px; }
+    :root {
+      --bg-color: #0f172a;
+      --card-bg: #1e293b;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --accent: #3b82f6;
+      --border: #334155;
+      --success: #22c55e;
+      --warning: #eab308;
+      --error: #ef4444;
+      --dlq: #a855f7;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-color);
+      color: var(--text-primary);
+      margin: 0;
+      padding: 20px;
+      line-height: 1.5;
+    }
+
+    h2, h3 { margin-top: 0; font-weight: 600; }
+    h2 { font-size: 1.5rem; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    h3 { font-size: 1.1rem; margin-bottom: 10px; color: var(--text-secondary); }
+
+    /* Layout Grid */
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 20px; }
+    .card { background: var(--card-bg); padding: 20px; border-radius: 8px; border: 1px solid var(--border); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+
+    /* Inputs & Buttons */
+    input, textarea {
+      width: 100%; box-sizing: border-box; padding: 8px 12px; margin-bottom: 10px;
+      background: var(--bg-color); border: 1px solid var(--border); color: var(--text-primary); border-radius: 4px;
+    }
+    button {
+      background: var(--accent); color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: 500;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: var(--border); }
+    
+    /* Metrics Cards */
+    .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .metric-item { text-align: center; background: var(--bg-color); padding: 10px; border-radius: 6px; }
+    .metric-val { font-size: 1.5rem; font-weight: 700; display: block; }
+    .metric-label { font-size: 0.8rem; color: var(--text-secondary); }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th { text-align: left; color: var(--text-secondary); padding: 10px; border-bottom: 1px solid var(--border); }
+    td { padding: 10px; border-bottom: 1px solid var(--border); }
+    tr:last-child td { border-bottom: none; }
+
+    /* Status Badges */
+    .badge { padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+    .status-pending { background: #334155; color: #cbd5e1; }
+    .status-running { background: #1e40af; color: #93c5fd; }
+    .status-done { background: #166534; color: #86efac; }
+    .status-failed { background: #991b1b; color: #fca5a5; }
+    .status-dlq { background: #6b21a8; color: #e9d5ff; }
+
+    /* Logs */
+    #log {
+      background: #000; color: #4ade80; font-family: monospace; padding: 10px;
+      height: 150px; overflow-y: auto; border-radius: 4px; font-size: 0.8rem; white-space: pre-wrap;
+    }
+
+    /* Flex utilities */
+    .flex { display: flex; gap: 10px; align-items: center; }
+    .mb-4 { margin-bottom: 16px; }
+    code { background: #334155; padding: 2px 4px; border-radius: 3px; font-size: 0.85em; }
   </style>
 </head>
 <body>
-  <h2>Distributed Job Queue Dashboard (HTML + JS)</h2>
 
-  <div class="section">
-    <h3>1. Auth (Demo)</h3>
-    <label>User ID: <input id="userIdInput" value="user-1" /></label>
-    <button onclick="getToken()">Get Demo Token</button>
-    <div>Token: <code id="tokenDisplay"></code></div>
-  </div>
-
-  <div class="section">
-    <h3>2. Submit Job</h3>
-    <div>
-      <label>Payload JSON:</label><br />
-      <textarea id="payloadInput">{ "foo": "bar" }</textarea>
+  <div class="flex" style="justify-content: space-between;">
+    <h2>Job Queue Dashboard</h2>
+    <div style="font-size: 0.9rem; color: var(--text-secondary);">
+      User: <span id="userDisplay">user-1</span> | Token: <span id="tokenStatus" style="color: var(--warning)">Missing</span>
     </div>
-    <div>
-      <label>Idempotency Key (optional):</label>
-      <input id="idemKeyInput" placeholder="my-key-1" />
+  </div>
+
+  <!-- Top Row: Controls & Metrics -->
+  <div class="grid">
+    <!-- Left: Actions -->
+    <div class="card">
+      <h3>Submit Job</h3>
+      <textarea id="payloadInput" rows="3" placeholder='{"type": "report", "id": 123}'>{"task": "sample_process", "value": 42}</textarea>
+      <div class="flex">
+        <input id="idemKeyInput" placeholder="Optional Idempotency Key" style="margin-bottom:0">
+        <button onclick="submitJob()">Submit</button>
+      </div>
+      <div style="margin-top: 10px; font-size: 0.85rem;">
+        Last Job ID: <code id="lastJobId">-</code>
+      </div>
     </div>
-    <button onclick="submitJob()">Submit Job</button>
-    <div>Last Job ID: <code id="lastJobId"></code></div>
+
+    <!-- Right: Metrics & Auth -->
+    <div class="card">
+      <div class="flex" style="justify-content: space-between; align-items: flex-start;">
+        <h3>System Metrics</h3>
+        <button class="secondary" onclick="getToken()" style="padding: 4px 8px; font-size: 0.8rem;">Refresh Token</button>
+      </div>
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-val" id="metricsTotal" style="color: var(--text-primary)">0</span>
+          <span class="metric-label">Total</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-val" id="metricsRetries" style="color: var(--warning)">0</span>
+          <span class="metric-label">Retries</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-val" id="metricsFailed" style="color: var(--error)">0</span>
+          <span class="metric-label">DLQ (Failed)</span>
+        </div>
+      </div>
+      <div style="margin-top: 15px;">
+        <h3>Live Status (WebSocket)</h3>
+        <div class="flex">
+          <input id="wsJobIdInput" placeholder="Enter Job ID to Watch" style="margin-bottom:0">
+          <button onclick="openWs()">Watch</button>
+        </div>
+        <div id="wsStatus" style="margin-top: 5px; font-size: 0.8rem; color: var(--text-secondary);">WS: Disconnected</div>
+      </div>
+    </div>
   </div>
 
-  <div class="section">
-    <h3>3. WebSocket Status (single job)</h3>
-    <p>
-      Enter a Job ID and open a WebSocket to <code>/ws/jobs/{job_id}</code>
-      to get live status updates.[web:28]
-    </p>
-    <input id="wsJobIdInput" placeholder="job id" />
-    <button onclick="openWs()">Open WebSocket</button>
-    <button onclick="closeWs()">Close WebSocket</button>
-    <div id="wsStatus">WebSocket: closed</div>
-  </div>
+  <!-- Bottom Row: Lists -->
+  <div class="grid">
+    <div class="card">
+      <div class="flex" style="justify-content: space-between;">
+        <h3>Recent Jobs</h3>
+        <button class="secondary" onclick="refreshAll()" style="padding: 2px 8px;">↻</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Job ID</th>
+            <th>Status</th>
+            <th>Attempts</th>
+            <th>Error</th>
+          </tr>
+        </thead>
+        <tbody id="jobsTableBody">
+          <tr><td colspan="4" style="text-align:center; color: var(--text-secondary)">No jobs found</td></tr>
+        </tbody>
+      </table>
+    </div>
 
-  <div class="section">
-    <h3>4. Metrics</h3>
-    <ul>
-      <li>Total jobs: <span id="metricsTotal">0</span></li>
-      <li>Failed jobs: <span id="metricsFailed">0</span></li>
-      <li>Total retries: <span id="metricsRetries">0</span></li>
-    </ul>
-  </div>
-
-  <div class="section">
-    <h3>5. Jobs (polled every 5s)</h3>
-    <table>
-      <thead>
-        <tr>
-          <th>Job ID</th>
-          <th>Status</th>
-          <th>Attempts</th>
-          <th>DLQ</th>
-          <th>Error</th>
-        </tr>
-      </thead>
-      <tbody id="jobsTableBody"></tbody>
-    </table>
-  </div>
-
-  <div class="section">
-    <h3>6. DLQ</h3>
-    <ul id="dlqList"></ul>
-  </div>
-
-  <div class="section">
-    <h3>7. Client Log</h3>
-    <div id="log"></div>
+    <div class="card">
+      <h3>Client Logs</h3>
+      <div id="log">Logs will appear here...</div>
+    </div>
   </div>
 
   <script>
@@ -90,177 +168,138 @@
 
     function log(msg) {
       const el = document.getElementById("log");
-      el.textContent += msg + "\n";
-      el.scrollTop = el.scrollHeight;
+      const time = new Date().toLocaleTimeString();
+      el.textContent = `[${time}] ${msg}\n` + el.textContent;
     }
 
     async function getToken() {
-      const userId = document.getElementById("userIdInput").value.trim();
+      const userId = "user-" + Math.floor(Math.random() * 10); // Hardcoded for demo convenience
       try {
-        const res = await fetch(`${API_BASE}/auth/demo-token?user_id=${encodeURIComponent(userId)}`);
-        if (!res.ok) {
-          log(`Error getting token: ${res.status}`);
-          return;
-        }
+        ;
+        if (!res.ok) throw new Error("Auth failed");const res = await fetch(`${API_BASE}/auth/demo-token?user_id=${userId}`)
         const data = await res.json();
         token = data.access_token;
-        document.getElementById("tokenDisplay").textContent = token;
-        log(`Got token for user ${userId}`);
+        document.getElementById("tokenStatus").textContent = "Active";
+        document.getElementById("tokenStatus").style.color = "var(--success)";
+        document.getElementById("userDisplay").textContent = userId;
+        log(`Authenticated as ${userId}`);
+        refreshAll();
       } catch (e) {
-        log("Exception getting token: " + e);
+        log("Auth error: " + e.message);
       }
     }
 
+    // Auto-auth on load
+    window.onload = getToken;
+
     async function submitJob() {
-      if (!token) {
-        alert("Get token first");
-        return;
-      }
-      let payloadText = document.getElementById("payloadInput").value;
+      if (!token) return alert("Please wait for token...");
       let payload;
       try {
-        payload = JSON.parse(payloadText);
+        payload = JSON.parse(document.getElementById("payloadInput").value);
       } catch (e) {
-        alert("Invalid JSON in payload");
-        return;
+        return alert("Invalid JSON payload");
       }
+      
       const idemKey = document.getElementById("idemKeyInput").value.trim() || null;
+      
       try {
         const res = await fetch(`${API_BASE}/jobs/`, {
           method: "POST",
-          headers: {
-            "Authorization": `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            payload: payload,
-            idempotency_key: idemKey,
-          }),
+          headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ payload, idempotency_key: idemKey }),
         });
+        
         if (!res.ok) {
-          const txt = await res.text();
-          log(`Submit error ${res.status}: ${txt}`);
-          alert("Error submitting job, see log");
-          return;
+          const err = await res.json();
+          throw new Error(err.detail || "Submit failed");
         }
+        
         const data = await res.json();
         document.getElementById("lastJobId").textContent = data.job_id;
-        document.getElementById("wsJobIdInput").value = data.job_id;
-        log(`Submitted job: ${data.job_id}, status=${data.status}`);
-        await refreshAll(); // refresh tables quickly
+        document.getElementById("wsJobIdInput").value = data.job_id; // Auto-fill WS input
+        log(`Job submitted: ${data.job_id}`);
+        refreshAll();
+        
+        // Auto-watch the new job
+        openWs();
       } catch (e) {
-        log("Exception submitting job: " + e);
+        log(`Error: ${e.message}`);
       }
     }
 
     async function fetchJson(path) {
-      if (!token) {
-        return null;
-      }
-      const res = await fetch(`${API_BASE}${path}`, {
-        headers: { "Authorization": `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        log(`Fetch ${path} failed: ${res.status}`);
-        return null;
-      }
-      return await res.json();
-    }
-
-    async function refreshMetrics() {
-      const data = await fetchJson("/jobs/metrics/basic");
-      if (!data) return;
-      document.getElementById("metricsTotal").textContent = data.total_jobs;
-      document.getElementById("metricsFailed").textContent = data.total_failed;
-      document.getElementById("metricsRetries").textContent = data.total_retries;
-    }
-
-    async function refreshJobs() {
-      const data = await fetchJson("/jobs/");
-      if (!data) return;
-      const tbody = document.getElementById("jobsTableBody");
-      tbody.innerHTML = "";
-      data.forEach(j => {
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${j.job_id}</td>
-          <td>${j.status}</td>
-          <td>${j.attempts}</td>
-          <td>${j.in_dlq ? "yes" : "no"}</td>
-          <td>${j.error_message || ""}</td>
-        `;
-        tbody.appendChild(tr);
-      });
-    }
-
-    async function refreshDlq() {
-      const data = await fetchJson("/jobs/dlq/items");
-      if (!data) return;
-      const ul = document.getElementById("dlqList");
-      ul.innerHTML = "";
-      data.forEach(j => {
-        const li = document.createElement("li");
-        li.textContent = `${j.job_id} - ${j.error_message || ""}`;
-        ul.appendChild(li);
-      });
+      if (!token) return null;
+      try {
+        const res = await fetch(`${API_BASE}${path}`, { headers: { "Authorization": `Bearer ${token}` } });
+        return res.ok ? await res.json() : null;
+      } catch (e) { return null; }
     }
 
     async function refreshAll() {
-      await Promise.all([refreshMetrics(), refreshJobs(), refreshDlq()]);
+      const [metrics, jobs] = await Promise.all([
+        fetchJson("/jobs/metrics/basic"),
+        fetchJson("/jobs/")
+      ]);
+
+      if (metrics) {
+        document.getElementById("metricsTotal").textContent = metrics.total_jobs;
+        document.getElementById("metricsFailed").textContent = metrics.total_failed;
+        document.getElementById("metricsRetries").textContent = metrics.total_retries;
+      }
+
+      if (jobs) {
+        const tbody = document.getElementById("jobsTableBody");
+        tbody.innerHTML = jobs.length ? jobs.map(j => `
+          <tr>
+            <td><code style="cursor:pointer" onclick="copyId('${j.job_id}')">${j.job_id.slice(0,8)}...</code></td>
+            <td><span class="badge status-${j.status}">${j.status}</span></td>
+            <td>${j.attempts}</td>
+            <td style="color: var(--error); font-size: 0.8em;">${j.error_message ? j.error_message.slice(0, 20) + '...' : ''}</td>
+          </tr>
+        `).join("") : `<tr><td colspan="4" style="text-align:center">No jobs</td></tr>`;
+      }
+    }
+
+    function copyId(id) {
+      document.getElementById("wsJobIdInput").value = id; // helper to copy to WS input
     }
 
     function openWs() {
       const jobId = document.getElementById("wsJobIdInput").value.trim();
-      if (!jobId) {
-        alert("Enter job ID first");
-        return;
-      }
-      if (ws) {
-        ws.close();
-      }
-      const wsUrl = (API_BASE.replace(/^http/, "ws")) + `/ws/jobs/${encodeURIComponent(jobId)}`;
+      if (!jobId) return;
+      
+      if (ws) ws.close();
+      
+      const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/ws/jobs/${encodeURIComponent(jobId)}`;
       ws = new WebSocket(wsUrl);
+      
       ws.onopen = () => {
-        document.getElementById("wsStatus").textContent = `WebSocket: open for job ${jobId}`;
-        log(`WebSocket opened for job ${jobId}`);
-        // simple periodic ping to keep loop alive
-        setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send("ping");
-          }
-        }, 3000);
+        document.getElementById("wsStatus").textContent = `Watching: ${jobId.slice(0,8)}...`;
+        document.getElementById("wsStatus").style.color = "var(--success)";
+        log(`WS connected: ${jobId}`);
+        // Keep-alive
+        setInterval(() => { if(ws.readyState === 1) ws.send("ping"); }, 5000);
       };
-      ws.onmessage = (event) => {
-        log("WS message: " + event.data);
-        const msg = JSON.parse(event.data);
-        if (msg.status === "done" || msg.status === "failed" || msg.status === "dlq") {
-            log(`Job ${jobId} completed with status: ${msg.status}`);
-            closeWs();
-            refreshAll(); 
+      
+      ws.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        log(`WS Update [${data.status}]: Attempts=${data.attempts}`);
+        if(data.status === 'done' || data.status === 'dlq' || data.status === 'failed') {
+            refreshAll(); // Refresh main table on final state
+            log(`WS: Job ${data.status}, closing connection.`);
+            ws.close();
         }
       };
+      
       ws.onclose = () => {
-        document.getElementById("wsStatus").textContent = "WebSocket: closed";
-        log("WebSocket closed");
-      };
-      ws.onerror = (e) => {
-        log("WebSocket error: " + e);
+        document.getElementById("wsStatus").textContent = "WS: Disconnected";
+        document.getElementById("wsStatus").style.color = "var(--text-secondary)";
       };
     }
 
-    function closeWs() {
-      if (ws) {
-        ws.close();
-        ws = null;
-      }
-    }
-
-    // Periodic polling for metrics + job lists
-    setInterval(() => {
-      if (token) {
-        refreshAll();
-      }
-    }, 1000);
+    // Poll every 5s
+    setInterval(refreshAll, 1000);
   </script>
 </body>
 </html>

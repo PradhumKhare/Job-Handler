@@ -26,7 +26,7 @@ class DBTask(Task):
             self.db.close()
 
 
-@celery_app.task(bind=True, base=DBTask, max_retries=setting.job_max_retries)
+@celery_app.task(bind=True, base=DBTask, max_retries=settings.job_max_retries)
 def process_job(self, job_db_id: int, user_id: str):
     job = self.db.query(Job).filter(Job.id == job_db_id).one_or_none()
     if not job:

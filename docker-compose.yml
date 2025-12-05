@@ -1,4 +1,5 @@
 version: "3.8"
+
 services:
   postgres:
     image: postgres:15
@@ -8,11 +9,18 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data  
+    restart: always
 
   redis:
     image: redis:7
+    command: redis-server --appendonly yes  
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data  
+    restart: always
 
   backend:
     build:
@@ -24,6 +32,7 @@ services:
       - redis
     ports:
       - "8000:8000"
+    restart: always
 
   worker:
     build:
@@ -33,3 +42,8 @@ services:
     depends_on:
       - postgres
       - redis
+    restart: always
+
+volumes:
+  pg_data:
+  redis_data:
