@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Job Queue Dashboard</title>
+  <style>
+    body { font-family: sans-serif; margin: 16px; }
+    textarea { width: 400px; height: 100px; }
+    table { border-collapse: collapse; margin-top: 8px; }
+    th, td { border: 1px solid #ccc; padding: 4px 8px; }
+    .section { margin-bottom: 24px; }
+    #log { white-space: pre; background: #111; color: #0f0; padding: 8px; max-height: 200px; overflow-y: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h2>Distributed Job Queue Dashboard (HTML + JS)</h2>
+
+  <div class="section">
+    <h3>1. Auth (Demo)</h3>
+    <label>User ID: <input id="userIdInput" value="user-1" /></label>
+    <button onclick="getToken()">Get Demo Token</button>
+    <div>Token: <code id="tokenDisplay"></code></div>
+  </div>
+
+  <div class="section">
+    <h3>2. Submit Job</h3>
+    <div>
+      <label>Payload JSON:</label><br />
+      <textarea id="payloadInput">{ "foo": "bar" }</textarea>
+    </div>
+    <div>
+      <label>Idempotency Key (optional):</label>
+      <input id="idemKeyInput" placeholder="my-key-1" />
+    </div>
+    <button onclick="submitJob()">Submit Job</button>
+    <div>Last Job ID: <code id="lastJobId"></code></div>
+  </div>
+
+  <div class="section">
+    <h3>3. WebSocket Status (single job)</h3>
+    <p>
+      Enter a Job ID and open a WebSocket to <code>/ws/jobs/{job_id}</code>
+      to get live status updates.[web:28]
+    </p>
+    <input id="wsJobIdInput" placeholder="job id" />
+    <button onclick="openWs()">Open WebSocket</button>
+    <button onclick="closeWs()">Close WebSocket</button>
+    <div id="wsStatus">WebSocket: closed</div>
+  </div>
+
+  <div class="section">
+    <h3>4. Metrics</h3>
+    <ul>
+      <li>Total jobs: <span id="metricsTotal">0</span></li>
+      <li>Failed jobs: <span id="metricsFailed">0</span></li>
+      <li>Total retries: <span id="metricsRetries">0</span></li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h3>5. Jobs (polled every 5s)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Job ID</th>
+          <th>Status</th>
+          <th>Attempts</th>
+          <th>DLQ</th>
+          <th>Error</th>
+        </tr>
+      </thead>
+      <tbody id="jobsTableBody"></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h3>6. DLQ</h3>
+    <ul id="dlqList"></ul>
+  </div>
+
+  <div class="section">
+    <h3>7. Client Log</h3>
+    <div id="log"></div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.origin;
+    let token = null;
+    let ws = null;
+
+    function log(msg) {
+      const el = document.getElementById("log");
+      el.textContent += msg + "\n";
+      el.scrollTop = el.scrollHeight;
+    }
+
+    async function getToken() {
+      const userId = document.getElementById("userIdInput").value.trim();
+      try {
+        const res = await fetch(`${API_BASE}/auth/demo-token?user_id=${encodeURIComponent(userId)}`);
+        if (!res.ok) {
+          log(`Error getting token: ${res.status}`);
+          return;
+        }
+        const data = await res.json();
+        token = data.access_token;
+        document.getElementById("tokenDisplay").textContent = token;
+        log(`Got token for user ${userId}`);
+      } catch (e) {
+        log("Exception getting token: " + e);
+      }
+    }
+
+    async function submitJob() {
+      if (!token) {
+        alert("Get token first");
+        return;
+      }
+      let payloadText = document.getElementById("payloadInput").value;
+      let payload;
+      try {
+        payload = JSON.parse(payloadText);
+      } catch (e) {
+        alert("Invalid JSON in payload");
+        return;
+      }
+      const idemKey = document.getElementById("idemKeyInput").value.trim() || null;
+      try {
+        const res = await fetch(`${API_BASE}/jobs/`, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            payload: payload,
+            idempotency_key: idemKey,
+          }),
+        });
+        if (!res.ok) {
+          const txt = await res.text();
+          log(`Submit error ${res.status}: ${txt}`);
+          alert("Error submitting job, see log");
+          return;
+        }
+        const data = await res.json();
+        document.getElementById("lastJobId").textContent = data.job_id;
+        document.getElementById("wsJobIdInput").value = data.job_id;
+        log(`Submitted job: ${data.job_id}, status=${data.status}`);
+        await refreshAll(); // refresh tables quickly
+      } catch (e) {
+        log("Exception submitting job: " + e);
+      }
+    }
+
+    async function fetchJson(path) {
+      if (!token) {
+        return null;
+      }
+      const res = await fetch(`${API_BASE}${path}`, {
+        headers: { "Authorization": `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        log(`Fetch ${path} failed: ${res.status}`);
+        return null;
+      }
+      return await res.json();
+    }
+
+    async function refreshMetrics() {
+      const data = await fetchJson("/jobs/metrics/basic");
+      if (!data) return;
+      document.getElementById("metricsTotal").textContent = data.total_jobs;
+      document.getElementById("metricsFailed").textContent = data.total_failed;
+      document.getElementById("metricsRetries").textContent = data.total_retries;
+    }
+
+    async function refreshJobs() {
+      const data = await fetchJson("/jobs/");
+      if (!data) return;
+      const tbody = document.getElementById("jobsTableBody");
+      tbody.innerHTML = "";
+      data.forEach(j => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${j.job_id}</td>
+          <td>${j.status}</td>
+          <td>${j.attempts}</td>
+          <td>${j.in_dlq ? "yes" : "no"}</td>
+          <td>${j.error_message || ""}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function refreshDlq() {
+      const data = await fetchJson("/jobs/dlq/items");
+      if (!data) return;
+      const ul = document.getElementById("dlqList");
+      ul.innerHTML = "";
+      data.forEach(j => {
+        const li = document.createElement("li");
+        li.textContent = `${j.job_id} - ${j.error_message || ""}`;
+        ul.appendChild(li);
+      });
+    }
+
+    async function refreshAll() {
+      await Promise.all([refreshMetrics(), refreshJobs(), refreshDlq()]);
+    }
+
+    function openWs() {
+      const jobId = document.getElementById("wsJobIdInput").value.trim();
+      if (!jobId) {
+        alert("Enter job ID first");
+        return;
+      }
+      if (ws) {
+        ws.close();
+      }
+      const wsUrl = (API_BASE.replace(/^http/, "ws")) + `/ws/jobs/${encodeURIComponent(jobId)}`;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        document.getElementById("wsStatus").textContent = `WebSocket: open for job ${jobId}`;
+        log(`WebSocket opened for job ${jobId}`);
+        // simple periodic ping to keep loop alive
+        setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send("ping");
+          }
+        }, 3000);
+      };
+      ws.onmessage = (event) => {
+        log("WS message: " + event.data);
+        const msg = JSON.parse(event.data);
+        if (msg.status === "done" || msg.status === "failed" || msg.status === "dlq") {
+            log(`Job ${jobId} completed with status: ${msg.status}`);
+            closeWs();
+            refreshAll(); 
+        }
+      };
+      ws.onclose = () => {
+        document.getElementById("wsStatus").textContent = "WebSocket: closed";
+        log("WebSocket closed");
+      };
+      ws.onerror = (e) => {
+        log("WebSocket error: " + e);
+      };
+    }
+
+    function closeWs() {
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+    }
+
+    // Periodic polling for metrics + job lists
+    setInterval(() => {
+      if (token) {
+        refreshAll();
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

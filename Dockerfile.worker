@@ -1,0 +1,10 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+COPY backend/ /app/
+
+RUN pip install --no-cache-dir sqlalchemy psycopg2-binary redis celery pydantic-settings fastapi
+
+ENV PYTHONPATH=/app
+
+CMD ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info"]
